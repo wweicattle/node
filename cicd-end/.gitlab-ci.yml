@@ -1,0 +1,55 @@
+stages:
+  - build
+  - deploy
+
+variables:
+  DEPLOY_PATH: /var/www/cicd-end
+
+build:
+  stage: build
+  image: docker:24
+  tags:
+    - text
+  services:
+    - docker:24-dind
+  before_script:
+    - docker login -u $DOCKER_REGISTRY_USER -p $DOCKER_REGISTRY_PASS $DOCKER_REGISTRY
+  script:
+    - docker build -t $DOCKER_REGISTRY/cicd-end:$CI_COMMIT_SHORT_SHA .
+    - docker push $DOCKER_REGISTRY/cicd-end:$CI_COMMIT_SHORT_SHA
+  artifacts:
+    name: "build-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - .env
+      - docker-compose.yml
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+deploy:
+  stage: deploy
+  image: alpine:3.20
+  tags:
+    - text
+  needs:
+    - job: build
+      artifacts: true
+  script:
+    - export DEPLOY_PATH="${DEPLOY_PATH:-/var/www/cicd-end}"
+    - echo "准备部署到 $DEPLOY_PATH"
+    - mkdir -p "${DEPLOY_PATH}"
+    - cp .env "${DEPLOY_PATH}/"
+    - cp docker-compose.yml "${DEPLOY_PATH}/"
+    - cd "${DEPLOY_PATH}"
+    - docker login -u $DOCKER_REGISTRY_USER -p $DOCKER_REGISTRY_PASS $DOCKER_REGISTRY
+    - docker compose -f docker-compose.yml pull
+    - docker compose -f docker-compose.yml up -d
+    - echo "部署完成"
+  environment:
+    name: production
+    url: http://121.41.164.60:3000
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: on_success
+  resource_group: production
